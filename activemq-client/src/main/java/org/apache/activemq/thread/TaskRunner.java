@@ -25,4 +25,14 @@ public interface TaskRunner {
     void wakeup() throws InterruptedException;
     void shutdown() throws InterruptedException;
     void shutdown(long timeout) throws InterruptedException;
+
+    default boolean isVirtual() {
+        return false;
+    }
+
+    /** A runner that uses its own worker thread instead of borrowing from a pool. */
+    interface ThreadPerRunner extends TaskRunner {
+        /** Signals shutdown without waiting for an in-flight iteration. */
+        void requestShutdown();
+    }
 }
