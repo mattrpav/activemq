@@ -26,6 +26,8 @@ import java.security.cert.*;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.HashSet;
+import java.util.Set;
 
 import jakarta.annotation.PostConstruct;
 import javax.net.ssl.*;
@@ -61,6 +63,7 @@ public class SpringSslContext extends CompatibleSslContext {
     private String trustStorePassword;
 
     private String crlPath;
+    private boolean fallbackToJdkTrustStore;
 
     /**
      * JSR-250 callback wrapper; converts checked exceptions to runtime exceptions
@@ -97,13 +100,14 @@ public class SpringSslContext extends CompatibleSslContext {
         boolean ocsp = Boolean.valueOf(Security.getProperty("ocsp.enable"));
 
         KeyStore ks = createTrustManagerKeyStore();
-        if( ks ==null ) {
+        if (ks == null && (!fallbackToJdkTrustStore || !trustManagers.isEmpty())) {
             return new ArrayList<TrustManager>(0);
         }
         TrustManagerFactory tmf  = TrustManagerFactory.getInstance(trustStoreAlgorithm);
         boolean initialized = false;
         if ((ocsp || crlPath != null) && trustStoreAlgorithm.equalsIgnoreCase("PKIX")) {
-            PKIXBuilderParameters pkixParams = new PKIXBuilderParameters(ks, new X509CertSelector());
+            PKIXBuilderParameters pkixParams = ks != null ? new PKIXBuilderParameters(ks, new X509CertSelector())
+                : new PKIXBuilderParameters(getJdkTrustAnchors(), new X509CertSelector());
             if (crlPath != null) {
                 pkixParams.setRevocationEnabled(true);
                 Collection<? extends CRL> crlList = loadCRL();
@@ -116,10 +120,25 @@ public class SpringSslContext extends CompatibleSslContext {
         }
 
         if (!initialized) {
+            // null selects the trust store of the JDK
             tmf.init(ks);
         }
 
         return Arrays.asList(tmf.getTrustManagers());
+    }
+
+    private static Set<TrustAnchor> getJdkTrustAnchors() throws Exception {
+        TrustManagerFactory tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+        tmf.init((KeyStore) null);
+        Set<TrustAnchor> trustAnchors = new HashSet<>();
+        for (TrustManager trustManager : tmf.getTrustManagers()) {
+            if (trustManager instanceof X509TrustManager) {
+                for (X509Certificate certificate : ((X509TrustManager) trustManager).getAcceptedIssuers()) {
+                    trustAnchors.add(new TrustAnchor(certificate, null));
+                }
+            }
+        }
+        return trustAnchors;
     }
 
     private Collection<KeyManager> createKeyManagers() throws Exception {
@@ -249,6 +268,23 @@ public class SpringSslContext extends CompatibleSslContext {
 
     public void setCrlPath(String crlPath) {
         this.crlPath = crlPath;
+    }
+
+    public boolean isFallbackToJdkTrustStore() {
+        return fallbackToJdkTrustStore;
+    }
+
+    /**
+     * Sets whether the trust store of the JDK is used when neither a trustStore nor a trust
+     * manager is set. That is the file in the javax.net.ssl.trustStore system property, or the
+     * cacerts file of the JDK. The default is false, which refuses every certificate.
+     * <p>
+     * The cacerts file of most JDKs has the public certificate authorities. With this setting a
+     * connector with needClientAuth=true accepts a client certificate from any of them, so use
+     * it when the trust store of the JDK is managed for the organization.
+     */
+    public void setFallbackToJdkTrustStore(boolean fallbackToJdkTrustStore) {
+        this.fallbackToJdkTrustStore = fallbackToJdkTrustStore;
     }
 
     private Collection<? extends CRL> loadCRL() throws Exception {
