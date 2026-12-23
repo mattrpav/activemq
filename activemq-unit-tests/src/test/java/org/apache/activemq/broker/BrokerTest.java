@@ -40,6 +40,7 @@ import org.apache.activemq.command.ProducerInfo;
 import org.apache.activemq.command.RemoveInfo;
 import org.apache.activemq.command.SessionInfo;
 import org.apache.activemq.test.annotations.ParallelTest;
+import org.apache.activemq.util.Wait;
 import org.junit.experimental.categories.Category;
 
 
@@ -373,6 +374,10 @@ public class BrokerTest extends BrokerTestSupport {
 
             for (int i = 0; i < expectedConsumers.length; i++) {
                 if (i == 2 && updateAfterTwoMessages != null) {
+                    // The broker sends a message before it rotates the consumers. Wait for the rotation.
+                    ConsumerId next = consumers[expectedConsumers[i]].getConsumerId();
+                    assertTrue("consumers rotated", Wait.waitFor(() ->
+                            next.equals(queue.getConsumers().get(0).getConsumerInfo().getConsumerId()), maxWait, 10));
                     updateAfterTwoMessages.accept(queue);
                 }
                 Message message = createMessage(producerInfo, destination);
